@@ -1,8 +1,12 @@
-"""Piped stdin event must be rejected cleanly when it is not valid UTF-8."""
+"""Event data piped via stdin: accept UTF-8/16/32, reject other bytes."""
 
 import asyncio
+import json
 import logging
 import sys
+import types
+
+import pytest
 
 import matrix_commander.matrix_commander as mc
 
@@ -12,28 +16,71 @@ EVENT = (
 )
 
 
-class _NonUtf8Buffer:
-    def read(self):
-        # UTF-16LE with BOM, as written by e.g. Windows PowerShell 5.1 ">"
-        return b"\xff\xfe" + EVENT.encode("utf-16-le")
+class _Stdin:
+    def __init__(self, data):
+        self.buffer = types.SimpleNamespace(read=lambda: data)
 
 
-class _NonUtf8Stdin:
-    buffer = _NonUtf8Buffer()
+class _Client:
+    def __init__(self):
+        self.sent = []
+
+    async def room_send(self, room_id, message_type, content, **kwargs):
+        self.sent.append((room_id, message_type, content))
+        return types.SimpleNamespace(room_id=room_id, event_id="$event")
 
 
-def test_non_utf8_stdin_event_is_dropped_without_traceback(
-    monkeypatch, caplog
-):
+@pytest.fixture
+def state(monkeypatch):
     # gs is normally created in main(); remove it again after the test
     monkeypatch.setattr(mc, "gs", mc.GlobalState(), raising=False)
     mc.gs.log = logging.getLogger("matrix-commander-test")
-    before = mc.gs.err_count
-    monkeypatch.setattr(sys, "stdin", _NonUtf8Stdin())
+    mc.gs.pa = types.SimpleNamespace(print_event_id=False)
+    mc.gs.credentials = {"access_token": "secret"}
+
+    async def _same_room(client, room):
+        return room
+
+    monkeypatch.setattr(mc, "map_roominfo_to_roomid", _same_room)
+    return mc.gs
+
+
+def test_non_unicode_stdin_event_is_dropped_without_traceback(
+    state, monkeypatch, caplog
+):
+    # Latin-1 bytes: not valid UTF-8, no BOM
+    monkeypatch.setattr(sys, "stdin", _Stdin(EVENT.encode("latin-1")))
+    client = _Client()
 
     with caplog.at_level(logging.ERROR):
-        result = asyncio.run(mc.send_event(None, ["!room:example.org"], "-"))
+        result = asyncio.run(mc.send_event(client, ["!room:ex.org"], "-"))
 
     assert result is None
-    assert mc.gs.err_count == before + 1
+    assert client.sent == []
+    assert state.err_count == 1
     assert any(r.getMessage().startswith("E259:") for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        EVENT.encode("utf-8"),
+        b"\xef\xbb\xbf" + EVENT.encode("utf-8"),
+        # UTF-16LE with BOM, as written by e.g. Windows PowerShell 5.1 ">"
+        b"\xff\xfe" + EVENT.encode("utf-16-le"),
+        EVENT.encode("utf-16-be"),
+        EVENT.encode("utf-32"),
+    ],
+    ids=["utf-8", "utf-8-bom", "utf-16-le-bom", "utf-16-be", "utf-32"],
+)
+def test_unicode_stdin_event_is_sent(state, monkeypatch, data):
+    monkeypatch.setattr(sys, "stdin", _Stdin(data))
+    client = _Client()
+
+    asyncio.run(mc.send_event(client, ["!room:ex.org"], "-"))
+
+    expected = json.loads(EVENT)
+    assert client.sent == [
+        ("!room:ex.org", expected["type"], expected["content"])
+    ]
+    assert state.err_count == 0

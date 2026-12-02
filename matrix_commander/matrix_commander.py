@@ -2945,12 +2945,15 @@ async def send_event(client, rooms, event):  # noqa: C901
         return
 
     if event == "-":  # - means read as pipe from stdin
+        rawdata = sys.stdin.buffer.read()  # binary read
         try:
-            jsondata = sys.stdin.buffer.read().decode()  # binary read
+            # JSON may be UTF-8, UTF-16 or UTF-32, with or without a BOM
+            jsondata = rawdata.decode(json.detect_encoding(rawdata))
         except UnicodeDecodeError:
             gs.log.error(
                 "E259: "
-                "Event data piped via stdin is not valid UTF-8 text. "
+                "Event data piped via stdin is not valid UTF-8, UTF-16 "
+                "or UTF-32 text. "
                 "This event is being dropped and NOT sent."
             )
             gs.err_count += 1
