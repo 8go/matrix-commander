@@ -1,4 +1,4 @@
-"""Event data piped via stdin: accept UTF-8/16/32, reject other bytes."""
+"""Event data from stdin or a file: accept UTF-8/16/32, reject other bytes."""
 
 import asyncio
 import json
@@ -84,3 +84,46 @@ def test_unicode_stdin_event_is_sent(state, monkeypatch, data):
         ("!room:ex.org", expected["type"], expected["content"])
     ]
     assert state.err_count == 0
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        EVENT.encode("utf-8"),
+        b"\xef\xbb\xbf" + EVENT.encode("utf-8"),
+        b"\xff\xfe" + EVENT.encode("utf-16-le"),
+        EVENT.encode("utf-16-be"),
+        EVENT.encode("utf-32"),
+    ],
+    ids=["utf-8", "utf-8-bom", "utf-16-le-bom", "utf-16-be", "utf-32"],
+)
+def test_unicode_event_file_is_sent(state, tmp_path, data):
+    path = tmp_path / "event.json"
+    path.write_bytes(data)
+    client = _Client()
+
+    asyncio.run(mc.send_event(client, ["!room:ex.org"], str(path)))
+
+    expected = json.loads(EVENT)
+    assert client.sent == [
+        ("!room:ex.org", expected["type"], expected["content"])
+    ]
+    assert state.err_count == 0
+
+
+def test_non_unicode_event_file_is_dropped_without_traceback(
+    state, tmp_path, caplog
+):
+    path = tmp_path / "event.json"
+    path.write_bytes(EVENT.encode("latin-1"))
+    client = _Client()
+
+    with caplog.at_level(logging.ERROR):
+        result = asyncio.run(
+            mc.send_event(client, ["!room:ex.org"], str(path))
+        )
+
+    assert result is None
+    assert client.sent == []
+    assert state.err_count == 1
+    assert any(r.getMessage().startswith("E259:") for r in caplog.records)
