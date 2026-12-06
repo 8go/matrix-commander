@@ -2951,9 +2951,23 @@ async def send_event(client, rooms, event):  # noqa: C901
         with open(event, "rb") as file:
             rawdata = file.read()
         source = f"in file {event}"
+    gs.log.debug(
+        f"{len(rawdata)} bytes of event data read from file {event}."
+    )
+    gs.log.debug(f"Event {event} contains this JSON data: {rawdata!r}")
+
+    if not rawdata.strip():
+        gs.log.debug(
+            "Event is empty. This event is being dropped and NOT sent."
+        )
+        return
+
     try:
-        # JSON may be UTF-8, UTF-16 or UTF-32, with or without a BOM
-        jsondata = rawdata.decode(json.detect_encoding(rawdata))
+        # json.loads accepts bytes in UTF-8, UTF-16 or UTF-32,
+        # with or without a BOM, and detects the encoding itself
+        content_json = json.loads(rawdata)
+        message_type = content_json["type"]
+        content = content_json["content"]
     except UnicodeDecodeError:
         gs.log.error(
             "E259: "
@@ -2964,21 +2978,6 @@ async def send_event(client, rooms, event):  # noqa: C901
         gs.err_count += 1
         gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
         return
-    gs.log.debug(
-        f"{len(jsondata)} bytes of event data read from file {event}."
-    )
-    gs.log.debug(f"Event {event} contains this JSON data: {jsondata}")
-
-    if not jsondata.strip():
-        gs.log.debug(
-            "Event is empty. This event is being dropped and NOT sent."
-        )
-        return
-
-    try:
-        content_json = json.loads(jsondata)
-        message_type = content_json["type"]
-        content = content_json["content"]
     except Exception:
         gs.log.error(
             "E143: "
