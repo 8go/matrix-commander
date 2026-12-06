@@ -2978,6 +2978,21 @@ async def send_event(client, rooms, event):  # noqa: C901
         gs.err_count += 1
         gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
         return
+    except json.JSONDecodeError as e:
+        # e.doc is the decoded text: catches e.g. a BOM plus whitespace
+        if not e.doc.strip():
+            gs.log.debug(
+                "Event is empty. This event is being dropped and NOT sent."
+            )
+            return
+        gs.log.error(
+            "E143: "
+            "Event is not a valid JSON object or not of Matrix JSON format. "
+            "This event is being dropped and NOT sent."
+        )
+        gs.err_count += 1
+        gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
+        return
     except Exception:
         gs.log.error(
             "E143: "

@@ -127,3 +127,25 @@ def test_non_unicode_event_file_is_dropped_without_traceback(
     assert client.sent == []
     assert state.err_count == 1
     assert any(r.getMessage().startswith("E259:") for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"",
+        b" \r\n",
+        b"\xef\xbb\xbf",
+        b"\xef\xbb\xbf\r\n",
+        "\r\n".encode("utf-16"),
+        " ".encode("utf-32"),
+    ],
+    ids=["empty", "ws", "utf-8-bom", "utf-8-bom-ws", "utf-16-ws", "utf-32-ws"],
+)
+def test_empty_stdin_event_is_dropped_without_error(state, monkeypatch, data):
+    monkeypatch.setattr(sys, "stdin", _Stdin(data))
+    client = _Client()
+
+    asyncio.run(mc.send_event(client, ["!room:ex.org"], "-"))
+
+    assert client.sent == []
+    assert state.err_count == 0
