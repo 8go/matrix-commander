@@ -2968,37 +2968,27 @@ async def send_event(client, rooms, event):  # noqa: C901
         content_json = json.loads(rawdata)
         message_type = content_json["type"]
         content = content_json["content"]
-    except UnicodeDecodeError:
-        gs.log.error(
-            "E259: "
-            f"Event data {source} is not valid UTF-8, UTF-16 "
-            "or UTF-32 text. "
-            "This event is being dropped and NOT sent."
-        )
-        gs.err_count += 1
-        gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
-        return
-    except json.JSONDecodeError as e:
+    except Exception as e:
         # e.doc is the decoded text: catches e.g. a BOM plus whitespace
-        if not e.doc.strip():
+        if isinstance(e, json.JSONDecodeError) and not e.doc.strip():
             gs.log.debug(
                 "Event is empty. This event is being dropped and NOT sent."
             )
             return
-        gs.log.error(
-            "E143: "
-            "Event is not a valid JSON object or not of Matrix JSON format. "
-            "This event is being dropped and NOT sent."
-        )
-        gs.err_count += 1
-        gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
-        return
-    except Exception:
-        gs.log.error(
-            "E143: "
-            "Event is not a valid JSON object or not of Matrix JSON format. "
-            "This event is being dropped and NOT sent."
-        )
+        if isinstance(e, UnicodeDecodeError):
+            gs.log.error(
+                "E259: "
+                f"Event data {source} is not valid UTF-8, UTF-16 "
+                "or UTF-32 text. "
+                "This event is being dropped and NOT sent."
+            )
+        else:
+            gs.log.error(
+                "E143: "
+                "Event is not a valid JSON object or not of Matrix JSON "
+                "format. "
+                "This event is being dropped and NOT sent."
+            )
         gs.err_count += 1
         gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
         return
