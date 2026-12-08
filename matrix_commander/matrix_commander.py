@@ -225,7 +225,7 @@ INVITES_USED_DEFAULT = (
 # increment this number and use new incremented number for next warning
 # last unique Wxxx warning number used: W114:
 # increment this number and use new incremented number for next error
-# last unique Exxx error number used: E258:
+# last unique Exxx error number used: E259:
 
 
 class LooseVersion:
@@ -2945,31 +2945,50 @@ async def send_event(client, rooms, event):  # noqa: C901
         return
 
     if event == "-":  # - means read as pipe from stdin
-        jsondata = sys.stdin.buffer.read().decode()  # binary read
+        rawdata = sys.stdin.buffer.read()  # binary read
+        source = "piped via stdin"
     else:
-        with open(event, "r") as file:
-            jsondata = file.read()
+        with open(event, "rb") as file:
+            rawdata = file.read()
+        source = f"in file {event}"
     gs.log.debug(
-        f"{len(jsondata)} bytes of event data read from file {event}."
+        f"{len(rawdata)} bytes of event data read from file {event}."
     )
-    gs.log.debug(f"Event {event} contains this JSON data: {jsondata}")
+    gs.log.debug(f"Event {event} contains this JSON data: {rawdata!r}")
 
-    if not jsondata.strip():
+    if not rawdata.strip():
         gs.log.debug(
             "Event is empty. This event is being dropped and NOT sent."
         )
         return
 
     try:
-        content_json = json.loads(jsondata)
+        # json.loads accepts bytes in UTF-8, UTF-16 or UTF-32,
+        # with or without a BOM, and detects the encoding itself
+        content_json = json.loads(rawdata)
         message_type = content_json["type"]
         content = content_json["content"]
-    except Exception:
-        gs.log.error(
-            "E143: "
-            "Event is not a valid JSON object or not of Matrix JSON format. "
-            "This event is being dropped and NOT sent."
-        )
+    except Exception as e:
+        # e.doc is the decoded text: catches e.g. a BOM plus whitespace
+        if isinstance(e, json.JSONDecodeError) and not e.doc.strip():
+            gs.log.debug(
+                "Event is empty. This event is being dropped and NOT sent."
+            )
+            return
+        if isinstance(e, UnicodeDecodeError):
+            gs.log.error(
+                "E259: "
+                f"Event data {source} is not valid UTF-8, UTF-16 "
+                "or UTF-32 text. "
+                "This event is being dropped and NOT sent."
+            )
+        else:
+            gs.log.error(
+                "E143: "
+                "Event is not a valid JSON object or not of Matrix JSON "
+                "format. "
+                "This event is being dropped and NOT sent."
+            )
         gs.err_count += 1
         gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
         return
