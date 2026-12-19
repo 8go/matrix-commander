@@ -7643,6 +7643,22 @@ def initial_check_of_args() -> None:  # noqa: C901
     else:
         gs.setget_action = False
 
+    # Sending is the default action: without any other action, read the
+    # message from the stdin pipe or the keyboard, as in
+    # `echo "Hello" | matrix-commander` or `df -h | matrix-commander --code`.
+    if not (
+        gs.send_action
+        or gs.listen_action
+        or gs.room_action
+        or gs.setget_action
+        or gs.pa.login
+        or gs.pa.verify
+        or gs.pa.logout
+        or gs.pa.room_invites
+        or gs.pa.version
+    ):
+        gs.send_action = True
+
     # only 2 SSL states allowed: None (SSL default on), False (SSL off)
     if gs.pa.no_ssl is not True:
         gs.pa.no_ssl = None
