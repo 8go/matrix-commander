@@ -3043,6 +3043,45 @@ async def send_event(client, rooms, event):  # noqa: C901
         gs.log.debug("Here is the traceback.\n" + traceback.format_exc())
 
 
+async def upload_media(client, rooms, path, mime_type, size):
+    """Upload media file in the form or forms needed by the given rooms.
+
+    Encrypted rooms need an encrypted upload, referenced by "file" in the
+    event content. Unencrypted rooms need a plain upload, referenced by "url".
+
+    Return last upload response and a dict with the reference per room_id.
+    After a failed upload the remaining rooms are missing in the dict.
+
+    """
+    uploads = {}  # key is encrypt, i.e. True or False
+    media = {}
+    for room_id in rooms:
+        try:
+            room_id = await map_roominfo_to_roomid(client, room_id)
+        except Exception:
+            pass  # invalid room, will be reported when sending to it
+        room = client.rooms.get(room_id)
+        # if room is unknown then encrypt, never upload in plain by accident
+        encrypt = room is None or room.encrypted
+        if encrypt not in uploads:
+            async with aiofiles.open(path, "r+b") as f:
+                resp, decryption_keys = await client.upload(
+                    f,
+                    content_type=mime_type,  # application/pdf, image/jpeg
+                    filename=os.path.basename(path),
+                    filesize=size,
+                    encrypt=encrypt,
+                )
+            if not isinstance(resp, UploadResponse):
+                break
+            url = {"url": resp.content_uri}
+            uploads[encrypt] = (
+                {"file": {**url, **decryption_keys}} if encrypt else url
+            )
+        media[room_id] = uploads[encrypt]
+    return resp, media
+
+
 # according to linter: function is too complex, C901
 async def send_file(client, rooms, file):  # noqa: C901
     """Process file.
@@ -3150,14 +3189,9 @@ async def send_file(client, rooms, file):  # noqa: C901
     # then send URI of upload to room
 
     file_stat = await aiofiles.os.stat(file)
-    async with aiofiles.open(file, "r+b") as f:
-        resp, decryption_keys = await client.upload(
-            f,
-            content_type=mime_type,  # application/pdf
-            filename=os.path.basename(file),
-            filesize=file_stat.st_size,
-            encrypt=True,
-        )
+    resp, media = await upload_media(
+        client, rooms, file, mime_type, file_stat.st_size
+    )
     if isinstance(resp, UploadResponse):
         gs.log.debug(
             "File was uploaded successfully to server. Response is: "
@@ -3188,13 +3222,6 @@ async def send_file(client, rooms, file):  # noqa: C901
         "body": os.path.basename(file),  # descriptive title
         "info": {"size": file_stat.st_size, "mimetype": mime_type},
         "msgtype": msg_type,
-        "file": {
-            "url": resp.content_uri,
-            "key": decryption_keys["key"],
-            "iv": decryption_keys["iv"],
-            "hashes": decryption_keys["hashes"],
-            "v": decryption_keys["v"],
-        },
     }
 
     if isPipe:
@@ -3207,7 +3234,7 @@ async def send_file(client, rooms, file):  # noqa: C901
             resp = await client.room_send(
                 room_id,
                 message_type="m.room.message",
-                content=content,
+                content={**content, **media[room_id]},
                 ignore_unverified_devices=True,
             )
             if isinstance(resp, RoomSendError):
@@ -3395,19 +3422,11 @@ async def send_image(client, rooms, image):  # noqa: C901
     # first do an upload of image, see upload() documentation
     # https://matrix-nio.readthedocs.io/en/latest/nio.html#nio.AsyncClient.upload
     # then send URI of upload to room
-    # Note that encrypted upload works even with unencrypted/plain rooms; the
-    # decryption keys will not be protected, obviously, but no special
-    # treatment is required.
 
     file_stat = await aiofiles.os.stat(image)
-    async with aiofiles.open(image, "r+b") as f:
-        resp, decryption_keys = await client.upload(
-            f,
-            content_type=mime_type,  # image/jpeg
-            filename=os.path.basename(image),
-            filesize=file_stat.st_size,
-            encrypt=True,
-        )
+    resp, media = await upload_media(
+        client, rooms, image, mime_type, file_stat.st_size
+    )
     if isinstance(resp, UploadResponse):
         gs.log.debug(
             "Image was uploaded successfully to server. "
@@ -3442,13 +3461,6 @@ async def send_image(client, rooms, image):  # noqa: C901
             # "thumbnail_file": None,
         },
         "msgtype": "m.image",
-        "file": {
-            "url": resp.content_uri,
-            "key": decryption_keys["key"],
-            "iv": decryption_keys["iv"],
-            "hashes": decryption_keys["hashes"],
-            "v": decryption_keys["v"],
-        },
     }
 
     if isPipe:
@@ -3461,7 +3473,7 @@ async def send_image(client, rooms, image):  # noqa: C901
             resp = await client.room_send(
                 room_id,
                 message_type="m.room.message",
-                content=content,
+                content={**content, **media[room_id]},
                 ignore_unverified_devices=True,
             )
             if isinstance(resp, RoomSendError):
